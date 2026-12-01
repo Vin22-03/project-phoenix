@@ -17,16 +17,10 @@ pipeline {
         }
 
         stage('Verify Environment') {
-            steps {
-                sh '''
-                    hostname
-                    whoami
-                    node --version
-                    npm --version
-                    git --version
-                '''
-            }
-        }
+    	steps {
+        sh 'bash scripts/ci/verify-environment.sh'
+    }
+}
 
         stage('Backend Test') {
             steps {
