@@ -17,7 +17,7 @@ pipeline {
         }
 
         stage('Verify Environment') {
-    	steps {
+		steps {
         sh 'bash scripts/ci/verify-environment.sh'
     }
 }
@@ -39,6 +39,20 @@ pipeline {
                 }
             }
         }
+
+stage('SonarQube Analysis') {
+    steps {
+        script {
+            def scannerHome = tool 'sonar-scanner'
+
+            withSonarQubeEnv('Phoenix-SonarQube') {
+                withEnv(["SCANNER_HOME=${scannerHome}"]) {
+                    sh '"$SCANNER_HOME/bin/sonar-scanner"'
+                }
+            }
+        }
+    }
+}
     }
 
     post {
