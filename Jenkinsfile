@@ -21,13 +21,18 @@ pipeline {
         sh 'bash scripts/ci/verify-environment.sh'
     }
 }
-script {
-    env.TESTED_COMMIT = sh(
-        script: 'git rev-parse HEAD',
-        returnStdout: true
-    ).trim()
-}
-        stage('Backend Test') {
+stage('Checkout') {
+    steps {
+        checkout scm
+
+        script {
+            env.TESTED_COMMIT = sh(
+                script: 'git rev-parse HEAD',
+                returnStdout: true
+            ).trim()
+        }
+    }
+}        stage('Backend Test') {
             steps {
                 dir('app/backend') {
                     sh 'npm ci'
