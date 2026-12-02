@@ -6,33 +6,30 @@ pipeline {
     options {
         skipDefaultCheckout()
         disableConcurrentBuilds()
-        timeout(time: 15, unit: 'MINUTES')
+        timeout(time: 30, unit: 'MINUTES')
     }
 
     stages {
         stage('Checkout') {
             steps {
                 checkout scm
+
+                script {
+                    env.TESTED_COMMIT = sh(
+                        script: 'git rev-parse HEAD',
+                        returnStdout: true
+                    ).trim()
+                }
             }
         }
 
         stage('Verify Environment') {
-                steps {
-        sh 'bash scripts/ci/verify-environment.sh'
-    }
-}
-stage('Checkout') {
-    steps {
-        checkout scm
-
-        script {
-            env.TESTED_COMMIT = sh(
-                script: 'git rev-parse HEAD',
-                returnStdout: true
-            ).trim()
+            steps {
+                sh 'bash scripts/ci/verify-environment.sh'
+            }
         }
-    }
-}        stage('Backend Test') {
+
+        stage('Backend Test') {
             steps {
                 dir('app/backend') {
                     sh 'npm ci'
@@ -50,91 +47,100 @@ stage('Checkout') {
             }
         }
 
-stage('SonarQube Analysis') {
-    steps {
-        script {
-            def scannerHome = tool 'sonar-scanner'
-
-            withSonarQubeEnv('Phoenix-SonarQube') {
-                withEnv(["SCANNER_HOME=${scannerHome}"]) {
-                    sh '"$SCANNER_HOME/bin/sonar-scanner"'
-                }
-            }
-        }
-    }
-}
-
-
-stage('Trivy Filesystem Scan') {
-    steps {
-        sh 'bash scripts/ci/trivy-fs-scan.sh'
-    }
-}
-stage('Container Publishing') {
-    agent {
-        label 'image-build'
-    }
-
-    environment {
-        AWS_REGION = 'ap-southeast-2'
-        ECR_REGISTRY = '576359434356.dkr.ecr.ap-southeast-2.amazonaws.com'
-        ECR_ROLE_ARN = 'arn:aws:iam::576359434356:role/PhoenixEcrPublishRole'
-    }
-
-    stages {
-        stage('Docker Build') {
+        stage('SonarQube Analysis') {
             steps {
-                checkout scm
-
-                sh 'git checkout --detach "$TESTED_COMMIT"'
-
                 script {
-                    env.IMAGE_TAG = "${env.TESTED_COMMIT.take(12)}-${env.BUILD_NUMBER}"
+                    def scannerHome = tool 'sonar-scanner'
+
+                    withSonarQubeEnv('Phoenix-SonarQube') {
+                        withEnv(["SCANNER_HOME=${scannerHome}"]) {
+                            sh '"$SCANNER_HOME/bin/sonar-scanner"'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Trivy Filesystem Scan') {
+            steps {
+                sh 'bash scripts/ci/trivy-fs-scan.sh'
+            }
+        }
+
+        stage('Container Publishing') {
+            agent {
+                label 'image-build'
+            }
+
+            environment {
+                AWS_REGION = 'ap-southeast-2'
+                ECR_REGISTRY = '576359434356.dkr.ecr.ap-southeast-2.amazonaws.com'
+                ECR_ROLE_ARN = 'arn:aws:iam::576359434356:role/PhoenixEcrPublishRole'
+            }
+
+            stages {
+                stage('Docker Build') {
+                    steps {
+                        deleteDir()
+                        checkout scm
+
+                        sh 'git checkout --detach "$TESTED_COMMIT"'
+
+                        script {
+                            def shortCommit = sh(
+                                script: 'git rev-parse --short=12 HEAD',
+                                returnStdout: true
+                            ).trim()
+
+                            env.IMAGE_TAG = "${shortCommit}-${env.BUILD_NUMBER}"
+                        }
+
+                        sh '''
+                            docker build --pull \
+                                -f app/backend/Dockerfile.hardened \
+                                -t phoenix-backend:$IMAGE_TAG app/backend
+
+                            docker build --pull \
+                                -t phoenix-frontend:$IMAGE_TAG app/frontend
+                        '''
+                    }
                 }
 
-                sh '''
-                    docker build --pull \
-                        -f app/backend/Dockerfile.hardened \
-                        -t phoenix-backend:$IMAGE_TAG app/backend
+                stage('Trivy Image Scan') {
+                    steps {
+                        sh '''
+                            mkdir -p reports
+                            failed=0
 
-                    docker build --pull \
-                        -t phoenix-frontend:$IMAGE_TAG app/frontend
-                '''
-            }
-        }
+                            for component in backend frontend; do
+                                trivy image \
+                                    --image-src docker \
+                                    --scanners vuln \
+                                    --severity HIGH,CRITICAL \
+                                    --exit-code 1 \
+                                    --no-progress \
+                                    --format table \
+                                    --output "reports/$component-scan.txt" \
+                                    "phoenix-$component:$IMAGE_TAG" || failed=1
 
-        stage('Trivy Image Scan') {
-            steps {
-                sh '''
-                    mkdir -p reports
-                    failed=0
+                                if [ -f "reports/$component-scan.txt" ]; then
+                                    cat "reports/$component-scan.txt"
+                                fi
+                            done
 
-                    for component in backend frontend; do
-                        trivy image \
-                            --image-src docker \
-                            --scanners vuln \
-                            --severity HIGH,CRITICAL \
-                            --exit-code 1 \
-                            --no-progress \
-                            --output "reports/$component-scan.txt" \
-                            "phoenix-$component:$IMAGE_TAG" || failed=1
+                            exit "$failed"
+                        '''
+                    }
+                }
 
-                        cat "reports/$component-scan.txt"
-                    done
-
-                    exit "$failed"
-                '''
-            }
-        }
-
-        stage('ECR Push') {
-            steps {
-                withCredentials([[
-                    $class: 'AmazonWebServicesCredentialsBinding',
-                    credentialsId: 'aws-phoenix-ecr',
-                    roleArn: env.ECR_ROLE_ARN
-                ]]) {
-                    sh '''#!/bin/bash
+                stage('ECR Push') {
+                    steps {
+                        withCredentials([[
+                            $class: 'AmazonWebServicesCredentialsBinding',
+                            credentialsId: 'aws-phoenix-ecr',
+                            roleArn: env.ECR_ROLE_ARN
+                        ]]) {
+                            sh '''#!/bin/bash
 set -euo pipefail
 
 aws sts get-caller-identity
@@ -154,26 +160,28 @@ done
 
 docker logout "$ECR_REGISTRY"
 '''
+                        }
+                    }
+                }
+            }
+
+            post {
+                always {
+                    archiveArtifacts artifacts: 'reports/*',
+                                     allowEmptyArchive: true
                 }
             }
         }
     }
 
     post {
-        always {
-            archiveArtifacts artifacts: 'reports/*',
-                             allowEmptyArchive: true
-        }
-    }
-}
-    }
-
-    post {
         success {
             echo 'PhoenixCart CI pipeline passed'
         }
+
         failure {
             echo 'PhoenixCart CI pipeline failed'
         }
     }
 }
+
