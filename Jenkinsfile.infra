@@ -1,0 +1,79 @@
+pipeline {
+    agent {
+        label 'terraform'
+    }
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    environment {
+        AWS_REGION = 'ap-southeast-2'
+        TF_IN_AUTOMATION = 'true'
+        TF_ROLE_ARN = 'arn:aws:iam::576359434356:role/PhoenixTerraformRole'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Terraform Plan') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-phoenix',
+                    roleArn: env.TF_ROLE_ARN
+                ]]) {
+                    dir('infra/terraform/ecr') {
+                        sh 'aws sts get-caller-identity'
+                        sh 'terraform init -input=false'
+                        sh 'terraform fmt -check'
+                        sh 'terraform validate'
+                        sh 'terraform plan -input=false -lock-timeout=60s -out=ecr.tfplan'
+                    }
+                }
+            }
+        }
+
+        stage('Manual Approval') {
+            steps {
+                input message: 'Review Terraform plan. Approve infrastructure changes?',
+                      ok: 'Apply'
+            }
+        }
+
+        stage('Terraform Apply') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-phoenix',
+                    roleArn: env.TF_ROLE_ARN
+                ]]) {
+                    dir('infra/terraform/ecr') {
+                        sh 'terraform apply -input=false -lock-timeout=60s ecr.tfplan'
+                        sh 'terraform output'
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'rm -f infra/terraform/ecr/ecr.tfplan'
+        }
+
+        success {
+            echo 'Infrastructure provisioning successful'
+        }
+
+        failure {
+            echo 'Infrastructure provisioning failed'
+        }
+    }
+}
