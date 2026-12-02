@@ -53,6 +53,13 @@ stage('SonarQube Analysis') {
         }
     }
 }
+
+
+stage('Trivy Filesystem Scan') {
+    steps {
+        sh 'bash scripts/ci/trivy-fs-scan.sh'
+    }
+}
     }
 
     post {
