@@ -1,3 +1,4 @@
+vin@LAPTOP-QM5IN41B:~/projects/project-phoenix$ cat Jenkinsfile
 pipeline {
     agent {
         label 'node22'
@@ -17,7 +18,7 @@ pipeline {
         }
 
         stage('Verify Environment') {
-		steps {
+                steps {
         sh 'bash scripts/ci/verify-environment.sh'
     }
 }
