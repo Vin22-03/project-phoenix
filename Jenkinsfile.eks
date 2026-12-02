@@ -1,0 +1,128 @@
+pipeline {
+    agent {
+        label 'terraform'
+    }
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        timeout(time: 90, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(name: 'KUBERNETES_VERSION', defaultValue: '',
+               description: 'EKS Kubernetes version')
+
+        string(name: 'ADMIN_CIDR', defaultValue: '',
+               description: 'Your public IP with /32')
+
+        string(name: 'ADMIN_PRINCIPAL_ARN', defaultValue: '',
+               description: 'IAM administrator role ARN')
+    }
+
+    environment {
+        AWS_REGION = 'ap-southeast-2'
+        TF_IN_AUTOMATION = 'true'
+
+        TF_ROLE_ARN = 'arn:aws:iam::576359434356:role/PhoenixTerraformRole'
+
+        TF_VAR_kubernetes_version = "${params.KUBERNETES_VERSION}"
+        TF_VAR_admin_cidr = "${params.ADMIN_CIDR}"
+        TF_VAR_admin_principal_arn = "${params.ADMIN_PRINCIPAL_ARN}"
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Validate Parameters') {
+            steps {
+                script {
+                    if (!params.KUBERNETES_VERSION ||
+                        !params.ADMIN_CIDR ||
+                        !params.ADMIN_PRINCIPAL_ARN) {
+                        error('Provide all three EKS parameters')
+                    }
+
+                    if (!params.ADMIN_CIDR.endsWith('/32')) {
+                        error('Use a restricted administrator CIDR ending in /32')
+                    }
+                }
+            }
+        }
+
+        stage('Terraform Plan') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-phoenix',
+                    roleArn: env.TF_ROLE_ARN
+                ]]) {
+                    dir('infra/terraform/eks') {
+                        sh '''
+                            aws sts get-caller-identity
+
+                            terraform init -input=false
+                            terraform fmt -check
+                            terraform validate
+
+                            terraform plan \
+                                -input=false \
+                                -lock-timeout=60s \
+                                -out=eks.tfplan
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Manual Approval') {
+            steps {
+                input message: 'Review the plan and AWS costs. Approve EKS provisioning?',
+                      ok: 'Apply'
+            }
+        }
+
+        stage('Terraform Apply') {
+            options {
+                timeout(time: 50, unit: 'MINUTES')
+            }
+
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-phoenix',
+                    roleArn: env.TF_ROLE_ARN
+                ]]) {
+                    dir('infra/terraform/eks') {
+                        sh '''
+                            terraform apply \
+                                -input=false \
+                                -lock-timeout=60s \
+                                eks.tfplan
+
+                            terraform output
+                        '''
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'rm -f infra/terraform/eks/eks.tfplan'
+        }
+
+        success {
+            echo 'Phoenix EKS infrastructure provisioned'
+        }
+
+        failure {
+            echo 'EKS provisioning failed. Check console output and Terraform state.'
+        }
+    }
+}
