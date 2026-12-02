@@ -1,4 +1,3 @@
-vin@LAPTOP-QM5IN41B:~/projects/project-phoenix$ cat Jenkinsfile
 pipeline {
     agent {
         label 'node22'
