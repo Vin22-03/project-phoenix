@@ -18,7 +18,7 @@ metadata:
   name: phoenix-backend
   namespace: phoenix-dev
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: phoenix-backend
@@ -38,7 +38,14 @@ spec:
             - containerPort: 3000
           env:
             - name: STORE_MODE
-              value: memory
+              value: postgres
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: phoenix-db-secret
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              value: redis://phoenix-redis:6379
           resources:
             requests:
               cpu: 100m

@@ -1,0 +1,147 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: phoenix-gp3
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix-postgres
+  namespace: phoenix-dev
+spec:
+  clusterIP: None
+  selector:
+    app: phoenix-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: phoenix-postgres
+  namespace: phoenix-dev
+spec:
+  serviceName: phoenix-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: phoenix-postgres
+  template:
+    metadata:
+      labels:
+        app: phoenix-postgres
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: phoenix
+            - name: POSTGRES_USER
+              value: phoenix
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: phoenix-db-secret
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -U
+                - phoenix
+                - -d
+                - phoenix
+            periodSeconds: 5
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+            - name: db-init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: db-init
+          configMap:
+            name: phoenix-db-init
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: phoenix-gp3
+        resources:
+          requests:
+            storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix-redis
+  namespace: phoenix-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: phoenix-redis
+  ports:
+    - port: 6379
+      targetPort: 6379
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoenix-redis
+  namespace: phoenix-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: phoenix-redis
+  template:
+    metadata:
+      labels:
+        app: phoenix-redis
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          args: ["redis-server", "--save", "", "--appendonly", "no"]
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 5
