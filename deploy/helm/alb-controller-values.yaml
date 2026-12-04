@@ -1,0 +1,9 @@
+clusterName: phoenix-eks
+region: ap-southeast-2
+replicaCount: 2
+
+serviceAccount:
+  create: true
+  name: aws-load-balancer-controller
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::576359434356:role/phoenix-eks-alb-controller
