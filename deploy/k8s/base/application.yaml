@@ -1,0 +1,127 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix-backend
+  namespace: phoenix-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: phoenix-backend
+  ports:
+    - port: 3000
+      targetPort: 3000
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoenix-backend
+  namespace: phoenix-dev
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: phoenix-backend
+  template:
+    metadata:
+      labels:
+        app: phoenix-backend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          image: 576359434356.dkr.ecr.ap-southeast-2.amazonaws.com/phoenix/backend:b69d875e3d0a-24
+          ports:
+            - containerPort: 3000
+          env:
+            - name: STORE_MODE
+              value: memory
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 3000
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix-frontend
+  namespace: phoenix-dev
+spec:
+  type: ClusterIP
+  selector:
+    app: phoenix-frontend
+  ports:
+    - port: 8080
+      targetPort: 8080
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: phoenix-frontend
+  namespace: phoenix-dev
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: phoenix-frontend
+  template:
+    metadata:
+      labels:
+        app: phoenix-frontend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: frontend
+          image: 576359434356.dkr.ecr.ap-southeast-2.amazonaws.com/phoenix/frontend:b69d875e3d0a-24
+          ports:
+            - containerPort: 8080
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
