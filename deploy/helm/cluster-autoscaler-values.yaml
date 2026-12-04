@@ -1,0 +1,28 @@
+cloudProvider: aws
+awsRegion: ap-southeast-2
+
+autoDiscovery:
+  clusterName: phoenix-eks
+
+fullnameOverride: cluster-autoscaler
+
+replicaCount: 1
+
+image:
+  tag: v1.37.0
+
+rbac:
+  create: true
+  serviceAccount:
+    create: true
+    name: cluster-autoscaler
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::576359434356:role/phoenix-eks-cluster-autoscaler
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 300Mi
+  limits:
+    cpu: 500m
+    memory: 600Mi
