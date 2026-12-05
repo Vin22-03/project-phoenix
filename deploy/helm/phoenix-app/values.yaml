@@ -1,0 +1,17 @@
+backend:
+  image:
+    repository: 576359434356.dkr.ecr.ap-southeast-2.amazonaws.com/phoenix/backend
+    tag: b69d875e3d0a-24
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPU: 60
+
+frontend:
+  image:
+    repository: 576359434356.dkr.ecr.ap-southeast-2.amazonaws.com/phoenix/frontend
+    tag: b69d875e3d0a-24
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPU: 60
