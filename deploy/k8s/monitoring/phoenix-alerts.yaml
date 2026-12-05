@@ -1,0 +1,104 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: phoenix-application-alerts
+  namespace: monitoring
+  labels:
+    release: phoenix-monitoring
+spec:
+  groups:
+    - name: phoenix.application
+      rules:
+        - alert: PhoenixBackendUnavailable
+          expr: |
+            (sum(up{namespace="phoenix-dev",service="phoenix-backend-metrics"}) or vector(0)) == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "No healthy Phoenix backend scrape targets"
+
+        - alert: PhoenixHighCPU
+          expr: |
+            100 *
+            sum by(namespace,pod,container) (
+              rate(container_cpu_usage_seconds_total{namespace="phoenix-dev",container!="",container!="POD"}[2m])
+            )
+            /
+            max by(namespace,pod,container) (
+              kube_pod_container_resource_requests{namespace="phoenix-dev",resource="cpu"} > 0
+            ) > 85
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage in {{ $labels.pod }}"
+
+        - alert: PhoenixHighMemory
+          expr: |
+            100 *
+            max by(namespace,pod,container) (
+              container_memory_working_set_bytes{namespace="phoenix-dev",container!="",container!="POD"}
+            )
+            /
+            max by(namespace,pod,container) (
+              kube_pod_container_resource_limits{namespace="phoenix-dev",resource="memory"} > 0
+            ) > 85
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High memory usage in {{ $labels.pod }}"
+
+        - alert: PhoenixHighAPIErrorRate
+          expr: |
+            (
+              sum(rate(phoenix_http_request_duration_seconds_count{namespace="phoenix-dev",route=~"/api/.*",status=~"5.."}[2m]))
+              /
+              sum(rate(phoenix_http_request_duration_seconds_count{namespace="phoenix-dev",route=~"/api/.*"}[2m]))
+              > 0.05
+            )
+            and
+            sum(rate(phoenix_http_request_duration_seconds_count{namespace="phoenix-dev",route=~"/api/.*"}[2m])) > 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Phoenix API error rate exceeds 5 percent"
+
+        - alert: PhoenixCrashLoopBackOff
+          expr: |
+            kube_pod_container_status_waiting_reason{namespace="phoenix-dev",reason="CrashLoopBackOff"} == 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Container crashing in {{ $labels.pod }}"
+
+        - alert: PhoenixImagePullFailure
+          expr: |
+            kube_pod_container_status_waiting_reason{namespace="phoenix-dev",reason=~"ImagePullBackOff|ErrImagePull"} == 1
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Image pull failure in {{ $labels.pod }}"
+
+        - alert: PhoenixOOMKilled
+          expr: |
+            (increase(kube_pod_container_status_restarts_total{namespace="phoenix-dev"}[5m]) > 0)
+            and on(namespace,pod,container)
+            (kube_pod_container_status_last_terminated_reason{namespace="phoenix-dev",reason="OOMKilled"} == 1)
+          labels:
+            severity: critical
+          annotations:
+            summary: "Recent OOMKilled restart in {{ $labels.pod }}"
+
+        - alert: PhoenixPodPending
+          expr: |
+            kube_pod_status_phase{namespace="phoenix-dev",phase="Pending"} == 1
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} remains pending"
