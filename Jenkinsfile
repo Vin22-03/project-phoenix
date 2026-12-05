@@ -6,7 +6,7 @@ pipeline {
     options {
         skipDefaultCheckout()
         disableConcurrentBuilds()
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 60, unit: 'MINUTES')
     }
 
     stages {
@@ -172,11 +172,39 @@ docker logout "$ECR_REGISTRY"
                 }
             }
         }
+
+        stage('Deploy to EKS') {
+            agent {
+                label 'terraform'
+            }
+
+            environment {
+                AWS_REGION = 'ap-southeast-2'
+            }
+
+            steps {
+                deleteDir()
+                checkout scm
+
+                sh 'git checkout --detach "$TESTED_COMMIT"'
+
+                sh 'bash scripts/ci/install-deploy-tools.sh "$WORKSPACE/.deploy-tools"'
+
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-phoenix',
+                    roleArn: 'arn:aws:iam::576359434356:role/phoenix-eks-deploy'
+                ]]) {
+                    sh 'bash scripts/ci/deploy-eks.sh'
+                }
+            }
+        }
+
     }
 
     post {
         success {
-            echo 'PhoenixCart CI pipeline passed'
+            echo 'PhoenixCart CI/CD pipeline passed'
         }
 
         failure {
